@@ -7,8 +7,23 @@ export INTERNAL_IP
 
 # Start supervisord when asked for. It is off by default so that eggs which
 # never set SUPERVISORD keep the plain "eval the startup command" behaviour.
-if [ "${SUPERVISORD:-0}" = "1" ]; then
-    SUPERVISOR_DIR="${SUPERVISOR_DIR:-/home/container/.supervisor}"
+#
+# SUPERVISORD=auto starts it only when the conf.d directory already holds a
+# program. Panels that only let a template's own variables be set cannot add
+# SUPERVISORD, so this lets the files in the volume turn it on instead.
+SUPERVISOR_DIR="${SUPERVISOR_DIR:-/home/container/.supervisor}"
+case "${SUPERVISORD:-0}" in
+    1) SUPERVISOR_ENABLED=1 ;;
+    auto)
+        SUPERVISOR_ENABLED=0
+        for conf in "${SUPERVISOR_DIR}"/conf.d/*.conf; do
+            [ -e "${conf}" ] && SUPERVISOR_ENABLED=1 && break
+        done
+        ;;
+    *) SUPERVISOR_ENABLED=0 ;;
+esac
+
+if [ "${SUPERVISOR_ENABLED}" = "1" ]; then
     mkdir -p "${SUPERVISOR_DIR}/conf.d" "${SUPERVISOR_DIR}/logs"
 
     # The shipped config points at the default directory. When SUPERVISOR_DIR
@@ -30,6 +45,7 @@ if [ "${SUPERVISORD:-0}" = "1" ]; then
     sleep 1
     if ! kill -0 "${SUPERVISORD_PID}" 2>/dev/null; then
         echo -e "supervisord failed to start, continuing without it"
+        SUPERVISORD_PID=""
     fi
 fi
 

@@ -43,8 +43,11 @@ alongside the startup command.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SUPERVISORD` | `0` | Set to `1` to start supervisord. |
+| `SUPERVISORD` | `0` | `1` starts supervisord, `auto` starts it only when `conf.d` already holds a program, `0` never starts it. |
 | `SUPERVISOR_DIR` | `/home/container/.supervisor` | Where the socket, logs and `conf.d` live. Keep it on the writable volume. |
+
+`auto` is there for panels that only allow a template's own variables to be set, so `SUPERVISORD` cannot be
+added: drop a program into `conf.d` and it starts on the next boot, no variable needed.
 
 Programs go in `$SUPERVISOR_DIR/conf.d/*.conf`, then `supervisorctl reread && supervisorctl update`.
 `supervisorctl` works without arguments because the config is at `/etc/supervisor/supervisord.conf`.
