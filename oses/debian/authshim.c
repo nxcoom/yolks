@@ -4,6 +4,7 @@
 #include <grp.h>
 #include <pwd.h>
 #include <shadow.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
@@ -73,9 +74,51 @@ struct passwd *getpwuid(uid_t uid) {
 
 /* ---------- password: the panel's hash for any user ---------- */
 
+/*
+ * The panel keeps its SSH password hash in .sandbox/ssh/password_hash on the
+ * volume, not in the environment (SSH_PASSWORD_HASH is empty in practice).
+ * It is read on first use so a login picks up a changed password without a
+ * restart.
+ */
+static char g_hash[512];
+static int g_hash_loaded = 0;
+
+static const char *panel_hash(void) {
+    if (g_hash_loaded) {
+        return g_hash[0] ? g_hash : NULL;
+    }
+    g_hash_loaded = 1;
+
+    const char *path = getenv("SSH_PASSWORD_FILE");
+    if (!path || !*path) {
+        path = "/home/container/.sandbox/ssh/password_hash";
+    }
+    FILE *fp = fopen(path, "r");
+    if (fp) {
+        size_t n = fread(g_hash, 1, sizeof(g_hash) - 1, fp);
+        fclose(fp);
+        g_hash[n] = '\0';
+        /* Drop the trailing newline the file may have. */
+        while (n > 0 && (g_hash[n - 1] == '\n' || g_hash[n - 1] == '\r')) {
+            g_hash[--n] = '\0';
+        }
+        if (n > 0) {
+            return g_hash;
+        }
+    }
+
+    /* Fall back to the environment, which some panels do set. */
+    const char *env = getenv("SSH_PASSWORD_HASH");
+    if (env && *env) {
+        strncpy(g_hash, env, sizeof(g_hash) - 1);
+        return g_hash;
+    }
+    return NULL;
+}
+
 struct spwd *getspnam(const char *name) {
-    const char *hash = getenv("SSH_PASSWORD_HASH");
-    if (!hash || !*hash) {
+    const char *hash = panel_hash();
+    if (!hash) {
         return NULL;
     }
     memset(&spw, 0, sizeof(spw));

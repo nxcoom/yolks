@@ -66,8 +66,13 @@ chmod 600 "${AUTH_KEYS}" 2>/dev/null
 mkdir -p "${SANDBOX_DIR}/sshd" 2>/dev/null
 mkdir -p /run/sshd 2>/dev/null || true
 
+# The panel keeps its password hash on the volume; the environment variable is
+# empty on the panels seen so far. Either source enables password logins.
+PASSWORD_FILE="${CONTAINER_DIR}/.sandbox/ssh/password_hash"
 HAVE_PASSWORD="no"
-[ -n "${SSH_PASSWORD_HASH:-}" ] && HAVE_PASSWORD="yes"
+if [ -s "${PASSWORD_FILE}" ] || [ -n "${SSH_PASSWORD_HASH:-}" ]; then
+    HAVE_PASSWORD="yes"
+fi
 
 cat > "${SSHD_CONF}" <<EOF
 Port ${PORT}
@@ -76,6 +81,7 @@ HostKey ${HOSTKEY_DIR}/ssh_host_rsa_key
 HostKey ${HOSTKEY_DIR}/ssh_host_ed25519_key
 UsePAM no
 PasswordAuthentication ${HAVE_PASSWORD}
+KbdInteractiveAuthentication ${HAVE_PASSWORD}
 PubkeyAuthentication yes
 AuthorizedKeysFile ${AUTH_KEYS}
 PermitRootLogin yes
