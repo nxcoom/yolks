@@ -47,14 +47,14 @@ One sshd listens on the panel's main port and picks the layer from the username:
 
 | Username | Lands in |
 |---|---|
-| `root` | The sandbox rootfs, as before |
-| Any other name | The container, with its own tools |
+| `root`, `sandbox` | The sandbox rootfs, as before |
+| Any other name, `container` included | The container, with its own tools |
 
 So the container's tools are reachable on the same port as the rootfs, without a second port:
 
 ```bash
 ssh root@host -p PORT      # rootfs
-ssh deploy@host -p PORT    # container
+ssh container@host -p PORT # container
 ```
 
 Password and public key logins both work. The panel password is read from
@@ -73,7 +73,7 @@ authenticated. A command is passed through, so `ssh root@host -- ls` still works
 | Variable | Default | Purpose |
 |---|---|---|
 | `SANDBOX_SSHD` | `1` | `0` turns the router off, leaving the panel's own sshd on the port. |
-| `SANDBOX_SSH_DEFAULT` | `auto` | `auto` sends `root` to the rootfs and every other name to the container. `container` or `rootfs` forces one. |
+| `SANDBOX_SSH_DEFAULT` | `auto` | `auto` sends `root` and `sandbox` to the rootfs and every other name to the container. `container` or `rootfs` forces one. |
 | `SANDBOX_SSH_USERS` | none | Explicit mapping, space separated: `deploy=container bot=rootfs`. |
 
 #### supervisord
