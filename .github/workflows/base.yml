@@ -45,4 +45,5 @@ jobs:
           push: true
           tags: |
             ghcr.io/${{ steps.lower-repo.outputs.repository }}/yolks:${{ matrix.oses }}
+            ghcr.io/${{ steps.lower-repo.outputs.repository }}/yolks:${{ matrix.oses }}-supervisord
             ${{ github.repository_owner == 'pelican-eggs' && format('ghcr.io/parkervcp/yolks:{0}', matrix.oses) || '' }}
