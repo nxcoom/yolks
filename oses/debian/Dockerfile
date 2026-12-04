@@ -91,6 +91,7 @@ RUN         apt-get update && apt-get install -y --no-install-recommends gcc lib
             && chmod 0644 /etc/sandbox/hostkeys/ssh_host_*_key \
             && cp /opt/sandbox-ssh/authorized_keys /etc/sandbox/authorized_keys \
             && chmod 0755 /opt/sandbox-ssh/sandbox-sshd.sh /opt/sandbox-ssh/sandbox-ssh-shell.sh \
+            && { grep -q '^container:' /etc/passwd || echo 'container:x:988:988:Altare container:/home/container:/bin/bash' >> /etc/passwd; } \
             && apt-get purge -y gcc libc6-dev >/dev/null 2>&1 \
             && apt-get autoremove -y >/dev/null 2>&1 \
             && rm -rf /var/lib/apt/lists/*
