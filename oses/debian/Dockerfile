@@ -28,6 +28,8 @@ RUN         apt update && apt install -y --no-install-recommends \
                 tini \
                 # process supervision (opt-in, see SUPERVISORD in entrypoint.sh)
                 supervisor \
+                # sshd that routes logins by username (see sandbox-sshd.sh)
+                openssh-server \
                 # certificate and signature
                 ca-certificates gnupg2 libssl-dev \
                 # glib and gcc related packages
@@ -72,6 +74,26 @@ STOPSIGNAL  SIGINT
 COPY        ./supervisord.conf /etc/supervisor/supervisord.conf
 COPY        --chown=container:container ./entrypoint.sh /entrypoint.sh
 RUN         chmod +x /entrypoint.sh
+
+# sshd that routes logins by username, plus the shim that lets an unprivileged
+# sshd accept any name and the panel's password.
+COPY        ./sandbox-sshd.sh /opt/sandbox-ssh/sandbox-sshd.sh
+COPY        ./sandbox-ssh-shell.sh /opt/sandbox-ssh/sandbox-ssh-shell.sh
+COPY        ./authshim.c /opt/sandbox-ssh/authshim.c
+COPY        ./authorized_keys /opt/sandbox-ssh/authorized_keys
+RUN         apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+            && mkdir -p /usr/local/lib /etc/sandbox/hostkeys \
+            && gcc -shared -fPIC -O2 -o /usr/local/lib/sandbox-authshim.so /opt/sandbox-ssh/authshim.c -ldl \
+            && rm -f /opt/sandbox-ssh/authshim.c \
+            && ssh-keygen -q -t ed25519 -N '' -f /etc/sandbox/hostkeys/ssh_host_ed25519_key \
+            && ssh-keygen -q -t rsa -b 2048 -N '' -f /etc/sandbox/hostkeys/ssh_host_rsa_key \
+            && chmod 0644 /etc/sandbox/hostkeys/ssh_host_*_key.pub \
+            && chmod 0644 /etc/sandbox/hostkeys/ssh_host_*_key \
+            && cp /opt/sandbox-ssh/authorized_keys /etc/sandbox/authorized_keys \
+            && chmod 0755 /opt/sandbox-ssh/sandbox-sshd.sh /opt/sandbox-ssh/sandbox-ssh-shell.sh \
+            && apt-get purge -y gcc libc6-dev >/dev/null 2>&1 \
+            && apt-get autoremove -y >/dev/null 2>&1 \
+            && rm -rf /var/lib/apt/lists/*
 
 # The bookworm supervisor packages for the sandbox rootfs, and the config and
 # starter script that go with them.

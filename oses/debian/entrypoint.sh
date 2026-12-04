@@ -8,6 +8,37 @@ export INTERNAL_IP
 SUPERVISOR_DIR="${SUPERVISOR_DIR:-/home/container/.supervisor}"
 ROOTFS="${ROOTFS:-/home/container/rootfs}"
 
+# Copy the SSH router where the generated sshd config points at, so the paths in
+# that config do not depend on how the image lays the files out.
+mkdir -p "${SUPERVISOR_DIR}" 2>/dev/null
+cp /opt/sandbox-ssh/sandbox-ssh-shell.sh "${SUPERVISOR_DIR}/sandbox-ssh-shell" 2>/dev/null
+chmod 0755 "${SUPERVISOR_DIR}/sandbox-ssh-shell" 2>/dev/null
+
+# Start sshd on the panel's main port before the sandbox startup script does, so
+# it wins the port and the panel's own sshd gives up. Every login then goes
+# through the username router, which reaches either the rootfs or this container.
+#
+# It runs in the background: sshd -D stays in the foreground otherwise and the
+# startup command below would never run. Only when a rootfs exists, because that
+# is what makes routing by username meaningful.
+SANDBOX_SSHD_PID=""
+if [ -d "${ROOTFS}" ] && [ "${SANDBOX_SSHD:-1}" = "1" ] && [ -n "${SERVER_PORT:-}" ]; then
+    /opt/sandbox-ssh/sandbox-sshd.sh &
+    SANDBOX_SSHD_PID=$!
+    for _ in 1 2 3 4 5; do
+        sleep 1
+        kill -0 "${SANDBOX_SSHD_PID}" 2>/dev/null || break
+        if (exec 3<>/dev/tcp/127.0.0.1/"${SERVER_PORT}") 2>/dev/null; then
+            echo -e "SSH on ${SERVER_PORT}: root -> rootfs, other usernames -> container"
+            break
+        fi
+    done
+    if ! kill -0 "${SANDBOX_SSHD_PID}" 2>/dev/null; then
+        echo -e "sandbox sshd did not start, the panel's sshd keeps the port"
+        SANDBOX_SSHD_PID=""
+    fi
+fi
+
 # Start supervisord when asked for. It is off by default so that eggs which
 # never set SUPERVISORD keep the plain "eval the startup command" behaviour.
 #
@@ -87,6 +118,11 @@ echo -e ":/home/container$ ${MODIFIED_STARTUP}"
 # Stops everything this entrypoint started. Called on a stop signal and after
 # the startup command exits, so both paths shut supervisord down properly.
 stop_supervisors() {
+    if [ -n "${SANDBOX_SSHD_PID:-}" ] && kill -0 "${SANDBOX_SSHD_PID}" 2>/dev/null; then
+        kill -TERM "${SANDBOX_SSHD_PID}" 2>/dev/null
+        wait "${SANDBOX_SSHD_PID}" 2>/dev/null
+    fi
+
     if [ -n "${ROOTFS_SUPERVISOR_PID:-}" ]; then
         echo -e "Stopping supervisord in the rootfs"
         /opt/rootfs-supervisor/start.sh stop
@@ -99,7 +135,7 @@ stop_supervisors() {
     fi
 }
 
-if [ -n "${SUPERVISORD_PID:-}" ] || [ -n "${ROOTFS_SUPERVISOR_PID:-}" ]; then
+if [ -n "${SUPERVISORD_PID:-}" ] || [ -n "${ROOTFS_SUPERVISOR_PID:-}" ] || [ -n "${SANDBOX_SSHD_PID:-}" ]; then
     # Run the startup command in the foreground, not backgrounded: bash gives a
     # background job /dev/null as stdin, and a sandbox's startup command execs an
     # interactive shell that reads the console from stdin, so it would see EOF
