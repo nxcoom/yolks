@@ -86,26 +86,22 @@ fi
 # rootfs, so this is the supervisord `supervisorctl` reaches there. It only
 # applies when a rootfs exists, which plain eggs do not have.
 #
-# SUPERVISORD_ROOTFS=auto is the default: start it when the rootfs exists and
-# either a program is configured or supervisor is already installed. Panels that
-# cannot set SUPERVISORD_ROOTFS still get it, and a rootfs nobody has set up is
-# left untouched.
+# On by default: the install is offline and takes a few seconds, and having
+# supervisorctl available in the console is the point of it. A program added to
+# rootfs-conf.d later is picked up with `/opt/rootfs-supervisor/start.sh sync`.
+# SUPERVISORD_ROOTFS=0 turns it off.
 ROOTFS_SUPERVISOR_PID=""
 ROOTFS_WRAPPER_PIDFILE="${SUPERVISOR_DIR}/rootfs-supervisord.pid"
-case "${SUPERVISORD_ROOTFS:-auto}" in
+case "${SUPERVISORD_ROOTFS:-1}" in
     0|off|no) ;;
     *)
         if [ -d "${ROOTFS}" ]; then
-            if [ "${SUPERVISORD_ROOTFS:-auto}" != "auto" ] \
-               || [ -n "$(ls -A "${SUPERVISOR_DIR}/rootfs-conf.d" 2>/dev/null)" ] \
-               || [ -x "${ROOTFS}/usr/bin/supervisord" ]; then
-                /opt/rootfs-supervisor/start.sh
-                # The starter detaches supervisord, so take the pid of the proot
-                # wrapping it - the pid supervisord records inside the rootfs is
-                # not usable out here.
-                if [ -s "${ROOTFS_WRAPPER_PIDFILE}" ]; then
-                    ROOTFS_SUPERVISOR_PID=$(cat "${ROOTFS_WRAPPER_PIDFILE}")
-                fi
+            /opt/rootfs-supervisor/start.sh
+            # The starter detaches supervisord, so take the pid of the proot
+            # wrapping it - the pid supervisord records inside the rootfs is
+            # not usable out here.
+            if [ -s "${ROOTFS_WRAPPER_PIDFILE}" ]; then
+                ROOTFS_SUPERVISOR_PID=$(cat "${ROOTFS_WRAPPER_PIDFILE}")
             fi
         fi
         ;;

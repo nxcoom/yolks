@@ -98,6 +98,27 @@ for conf in "${PROGRAMS_DIR}"/*.conf; do
     cp "${conf}" "${ROOTFS}/etc/supervisor/conf.d/$(basename "${conf}")"
 done
 
+# ---------- sync helper ----------
+# Copies the programs from the volume into the rootfs and reloads supervisord,
+# so a program added while the server runs is picked up without a restart.
+# Run as: /opt/rootfs-supervisor/start.sh sync
+if [ "${1:-}" = "sync" ]; then
+    if [ ! -x "${SUPERVISORD_IN_ROOTFS}" ]; then
+        warn "supervisor is not installed in ${ROOTFS} yet"
+        exit 0
+    fi
+    mkdir -p "${ROOTFS}/etc/supervisor/conf.d"
+    rm -f "${ROOTFS}/etc/supervisor/conf.d"/*.conf
+    for conf in "${PROGRAMS_DIR}"/*.conf; do
+        [ -e "${conf}" ] || continue
+        cp "${conf}" "${ROOTFS}/etc/supervisor/conf.d/$(basename "${conf}")"
+    done
+    in_rootfs /usr/bin/supervisorctl -c /etc/supervisor/supervisord.conf reread 2>&1
+    in_rootfs /usr/bin/supervisorctl -c /etc/supervisor/supervisord.conf update 2>&1
+    in_rootfs /usr/bin/supervisorctl -c /etc/supervisor/supervisord.conf status 2>&1
+    exit 0
+fi
+
 # ---------- stop helper ----------
 # Used by entrypoint.sh on shutdown. Signalling the proot wrapper does not reach
 # supervisord inside it, so ask supervisord itself to stop through its socket.
@@ -123,10 +144,15 @@ fi
 # ---------- start ----------
 PIDFILE="${ROOTFS}/run/supervisord.pid"
 
-if [ -s "${WRAPPER_PIDFILE}" ] && kill -0 "$(cat "${WRAPPER_PIDFILE}")" 2>/dev/null; then
-    log "already running (pid $(cat "${WRAPPER_PIDFILE}"))"
+# A pidfile and socket from a previous run survive on the volume, so neither is
+# proof that supervisord is up: the container has just started. Ask it directly
+# instead, and clear the leftovers if it does not answer.
+if [ -x "${SUPERVISORD_IN_ROOTFS}" ] \
+   && in_rootfs /usr/bin/supervisorctl -c /etc/supervisor/supervisord.conf pid >/dev/null 2>&1; then
+    log "already running"
     exit 0
 fi
+rm -f "${PIDFILE}" "${ROOTFS}/run/supervisor.sock" 2>/dev/null
 
 # setsid detaches supervisord from the console's proot, which otherwise waits for
 # every child it has and would never let the console session end.
