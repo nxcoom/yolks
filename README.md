@@ -59,7 +59,9 @@ ssh deploy@host -p PORT    # container
 
 Password and public key logins both work. The panel password is read from
 `/home/container/.sandbox/ssh/password_hash`, which is where the panel writes it — `SSH_PASSWORD_HASH` is
-empty on the panels seen so far and is only a fallback. Public keys go in `/home/container/.ssh/authorized_keys`.
+empty on the panels seen so far and is only a fallback. Public keys are read from both
+`/home/container/.sandbox/ssh/authorized_keys` (where the panel console stores the ones you add) and
+`/home/container/.ssh/authorized_keys` (for keys added by hand).
 
 This image's sshd binds the port before the sandbox startup script starts the panel's own, so the panel's
 sshd finds it taken and gives up. Nothing has to be killed or configured on the panel side.
