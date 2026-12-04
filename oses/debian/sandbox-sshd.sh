@@ -16,7 +16,6 @@ SANDBOX_DIR="${SANDBOX_DIR:-${CONTAINER_DIR}/.supervisor}"
 PORT="${SERVER_PORT:-22}"
 SSHD_CONF="${SANDBOX_DIR}/sshd_config"
 HOSTKEY_DIR="${SANDBOX_DIR}/ssh_hostkeys"
-AUTH_KEYS="${CONTAINER_DIR}/.ssh/authorized_keys"
 
 log()  { echo -e "[sandbox-sshd] $*"; }
 warn() { echo -e "[sandbox-sshd] $*" >&2; }
@@ -52,13 +51,19 @@ if [ ! -s "${HOSTKEY_DIR}/ssh_host_ed25519_key" ] || [ ! -s "${HOSTKEY_DIR}/ssh_
 fi
 
 # ---------- authorized keys ----------
-# The image ships a template key so a fresh volume can be logged into at once.
+# The panel writes the keys added in its console to .sandbox/ssh/authorized_keys
+# on the volume - that is the file the panel's own sshd reads, and the one to
+# follow. The image's template key seeds a fresh volume, and
+# /home/container/.ssh/authorized_keys is kept for keys added by hand.
+PANEL_AUTH_KEYS="${CONTAINER_DIR}/.sandbox/ssh/authorized_keys"
+AUTH_KEYS="${CONTAINER_DIR}/.ssh/authorized_keys"
+
 mkdir -p "${CONTAINER_DIR}/.ssh" 2>/dev/null
-if [ ! -s "${AUTH_KEYS}" ] && [ -s /etc/sandbox/authorized_keys ]; then
+if [ ! -s "${PANEL_AUTH_KEYS}" ] && [ ! -s "${AUTH_KEYS}" ] && [ -s /etc/sandbox/authorized_keys ]; then
     cp /etc/sandbox/authorized_keys "${AUTH_KEYS}" 2>/dev/null
 fi
 chmod 700 "${CONTAINER_DIR}/.ssh" 2>/dev/null
-chmod 600 "${AUTH_KEYS}" 2>/dev/null
+chmod 600 "${AUTH_KEYS}" "${PANEL_AUTH_KEYS}" 2>/dev/null
 
 # ---------- sshd config ----------
 # A non-root sshd keeps its privilege separation directory and pid file on the
@@ -83,7 +88,8 @@ UsePAM no
 PasswordAuthentication ${HAVE_PASSWORD}
 KbdInteractiveAuthentication ${HAVE_PASSWORD}
 PubkeyAuthentication yes
-AuthorizedKeysFile ${AUTH_KEYS}
+# Two files: the panel's list and any keys added by hand. sshd checks each.
+AuthorizedKeysFile ${PANEL_AUTH_KEYS} ${AUTH_KEYS}
 PermitRootLogin yes
 StrictModes no
 PrintMotd no
@@ -109,7 +115,8 @@ fi
 # make sshd skip starting, so it is removed rather than trusted.
 rm -f "${SANDBOX_DIR}/sshd.pid" 2>/dev/null
 
-log "listening on ${PORT} (password: ${HAVE_PASSWORD}, keys: $([ -s "${AUTH_KEYS}" ] && echo yes || echo no))"
+KEY_COUNT=$(cat "${PANEL_AUTH_KEYS}" "${AUTH_KEYS}" 2>/dev/null | grep -c '^ssh-\|^ecdsa-')
+log "listening on ${PORT} (password: ${HAVE_PASSWORD}, keys: ${KEY_COUNT})"
 log "root -> rootfs, other usernames -> container"
 if [ -n "${SHIM}" ]; then
     export LD_PRELOAD="${SHIM}"
