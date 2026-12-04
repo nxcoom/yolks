@@ -41,9 +41,10 @@ if [ -z "${LAYER}" ]; then
         *)
             # auto: root goes to the rootfs, anything else to the container.
             # That keeps the old behaviour for root and gives every other name
-            # a way in to the container's own tools.
+            # a way in to the container's own tools. `container` is not special
+            # here - it lands in the container, as its name suggests.
             case "${USER_NAME}" in
-                root|container|sandbox) LAYER="rootfs" ;;
+                root|sandbox) LAYER="rootfs" ;;
                 *) LAYER="container" ;;
             esac
             ;;
