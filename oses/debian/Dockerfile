@@ -1,3 +1,12 @@
+# Packages for the supervisord copy that goes inside a sandbox rootfs. A sandbox
+# rootfs is Debian 12 while this image is Debian 13, and it has no python3, so
+# supervisor and its dependencies are fetched from bookworm here and installed
+# into the rootfs at startup. Fetching at build time keeps the install offline.
+FROM        --platform=$TARGETOS/$TARGETARCH debian:12-slim AS rootfs-supervisor
+RUN         apt-get update \
+            && apt-get install -y --no-install-recommends --download-only supervisor \
+            && mkdir /debs && cp /var/cache/apt/archives/*.deb /debs/
+
 FROM        --platform=$TARGETOS/$TARGETARCH debian:13-slim
 
 LABEL       author="Michael Parker" maintainer="parker@pelican.dev"
@@ -63,5 +72,14 @@ STOPSIGNAL  SIGINT
 COPY        ./supervisord.conf /etc/supervisor/supervisord.conf
 COPY        --chown=container:container ./entrypoint.sh /entrypoint.sh
 RUN         chmod +x /entrypoint.sh
+
+# The bookworm supervisor packages for the sandbox rootfs, and the config and
+# starter script that go with them.
+COPY        --from=rootfs-supervisor /debs/ /opt/rootfs-supervisor/debs/
+COPY        ./rootfs-supervisord.conf /opt/rootfs-supervisor/supervisord.conf
+COPY        ./rootfs-supervisord.sh /opt/rootfs-supervisor/start.sh
+RUN         chmod 0644 /opt/rootfs-supervisor/supervisord.conf \
+            && chmod 0755 /opt/rootfs-supervisor/start.sh
+
 ENTRYPOINT  ["/usr/bin/tini", "-g", "--"]
 CMD         ["/entrypoint.sh"]

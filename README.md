@@ -38,19 +38,33 @@ is tagged correctly.
 #### Optional supervisord (Debian)
 
 The Debian image ships [supervisor](http://supervisord.org/) but does not run it by default, so eggs that
-never ask for it keep the usual "eval the startup command" behaviour. Set `SUPERVISORD=1` to start it
-alongside the startup command.
+never ask for it keep the usual "eval the startup command" behaviour. There are two independent copies,
+for the two places a process can run:
+
+| Copy | Runs in | Variable | Default |
+|---|---|---|---|
+| Container | The container itself, next to the startup command | `SUPERVISORD` | `0` |
+| Rootfs | Inside a sandbox rootfs, where the console and SSH land | `SUPERVISORD_ROOTFS` | `auto` |
+
+`SUPERVISORD` accepts `1`, `auto` (start when `conf.d` already holds a program) or `0`.
+
+`SUPERVISORD_ROOTFS` accepts `1`, `auto` or `0`. `auto` starts it when a rootfs exists and either
+`rootfs-conf.d` holds a program or supervisor is already installed in the rootfs. A rootfs that nobody has
+set up is left alone, so eggs without a rootfs are unaffected.
+
+Both `auto` modes exist for panels that only allow a template's own variables to be set, where the variable
+cannot be added at all: putting a program file in place turns supervision on.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SUPERVISORD` | `0` | `1` starts supervisord, `auto` starts it only when `conf.d` already holds a program, `0` never starts it. |
 | `SUPERVISOR_DIR` | `/home/container/.supervisor` | Where the socket, logs and `conf.d` live. Keep it on the writable volume. |
 
-`auto` is there for panels that only allow a template's own variables to be set, so `SUPERVISORD` cannot be
-added: drop a program into `conf.d` and it starts on the next boot, no variable needed.
+Programs go in `$SUPERVISOR_DIR/conf.d/*.conf` (container copy) or `$SUPERVISOR_DIR/rootfs-conf.d/*.conf`
+(rootfs copy), then `supervisorctl reread && supervisorctl update`.
 
-Programs go in `$SUPERVISOR_DIR/conf.d/*.conf`, then `supervisorctl reread && supervisorctl update`.
-`supervisorctl` works without arguments because the config is at `/etc/supervisor/supervisord.conf`.
+`supervisorctl` reaches the copy in the same place you are: from the console or SSH, which land in the
+rootfs, it talks to the rootfs copy with no arguments. The container copy is only reachable from the
+container itself.
 
 ```ini
 [program:mybot]
@@ -64,10 +78,14 @@ redirect_stderr=true
 
 Notes:
 
-* The image runs as an unprivileged user, so supervisord cannot switch users — omit `user=` in program
-sections, and children run as the container's user.
-* supervisord runs in the foreground (`nodaemon=true`) so the stop signal reaches it and it can shut its
-programs down. Its own log goes to `$SUPERVISOR_DIR/supervisord.log` rather than the console.
+* supervisor is installed into a sandbox rootfs from packages baked into this image, so no network is
+  needed. The rootfs is Debian 12 and this image is Debian 13, so those packages are fetched from bookworm
+  at build time.
+* The container runs as an unprivileged user, so the container copy cannot switch users — omit `user=` in
+  its program sections. The rootfs copy runs as root inside the rootfs.
+* The container copy runs in the foreground (`nodaemon=true`) so the stop signal reaches it. The rootfs
+  copy is detached from the console's proot, which would otherwise never return, and is stopped through
+  `supervisorctl shutdown`.
 
 ### [Apps](/apps)
 

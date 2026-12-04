@@ -5,13 +5,15 @@ cd /home/container
 INTERNAL_IP=$(ip route get 1 | awk '{print $(NF-2);exit}')
 export INTERNAL_IP
 
+SUPERVISOR_DIR="${SUPERVISOR_DIR:-/home/container/.supervisor}"
+ROOTFS="${ROOTFS:-/home/container/rootfs}"
+
 # Start supervisord when asked for. It is off by default so that eggs which
 # never set SUPERVISORD keep the plain "eval the startup command" behaviour.
 #
 # SUPERVISORD=auto starts it only when the conf.d directory already holds a
 # program. Panels that only let a template's own variables be set cannot add
 # SUPERVISORD, so this lets the files in the volume turn it on instead.
-SUPERVISOR_DIR="${SUPERVISOR_DIR:-/home/container/.supervisor}"
 case "${SUPERVISORD:-0}" in
     1) SUPERVISOR_ENABLED=1 ;;
     auto)
@@ -49,24 +51,73 @@ if [ "${SUPERVISOR_ENABLED}" = "1" ]; then
     fi
 fi
 
+# Start supervisord inside a sandbox rootfs. The console and SSH land in that
+# rootfs, so this is the supervisord `supervisorctl` reaches there. It only
+# applies when a rootfs exists, which plain eggs do not have.
+#
+# SUPERVISORD_ROOTFS=auto is the default: start it when the rootfs exists and
+# either a program is configured or supervisor is already installed. Panels that
+# cannot set SUPERVISORD_ROOTFS still get it, and a rootfs nobody has set up is
+# left untouched.
+ROOTFS_SUPERVISOR_PID=""
+ROOTFS_WRAPPER_PIDFILE="${SUPERVISOR_DIR}/rootfs-supervisord.pid"
+case "${SUPERVISORD_ROOTFS:-auto}" in
+    0|off|no) ;;
+    *)
+        if [ -d "${ROOTFS}" ]; then
+            if [ "${SUPERVISORD_ROOTFS:-auto}" != "auto" ] \
+               || [ -n "$(ls -A "${SUPERVISOR_DIR}/rootfs-conf.d" 2>/dev/null)" ] \
+               || [ -x "${ROOTFS}/usr/bin/supervisord" ]; then
+                /opt/rootfs-supervisor/start.sh
+                # The starter detaches supervisord, so take the pid of the proot
+                # wrapping it - the pid supervisord records inside the rootfs is
+                # not usable out here.
+                if [ -s "${ROOTFS_WRAPPER_PIDFILE}" ]; then
+                    ROOTFS_SUPERVISOR_PID=$(cat "${ROOTFS_WRAPPER_PIDFILE}")
+                fi
+            fi
+        fi
+        ;;
+esac
+
 # Replace Startup Variables
 MODIFIED_STARTUP=$(echo -e ${STARTUP} | sed -e 's/{{/${/g' -e 's/}}/}/g')
 echo -e ":/home/container$ ${MODIFIED_STARTUP}"
 
-if [ -n "${SUPERVISORD_PID:-}" ]; then
+# Stops everything this entrypoint started. Called on a stop signal and after
+# the startup command exits, so both paths shut supervisord down properly.
+stop_supervisors() {
+    if [ -n "${ROOTFS_SUPERVISOR_PID:-}" ]; then
+        echo -e "Stopping supervisord in the rootfs"
+        /opt/rootfs-supervisor/start.sh stop
+    fi
+
+    if [ -n "${SUPERVISORD_PID:-}" ] && kill -0 "${SUPERVISORD_PID}" 2>/dev/null; then
+        echo -e "Stopping supervisord"
+        kill -TERM "${SUPERVISORD_PID}" 2>/dev/null
+        wait "${SUPERVISORD_PID}" 2>/dev/null
+    fi
+}
+
+if [ -n "${SUPERVISORD_PID:-}" ] || [ -n "${ROOTFS_SUPERVISOR_PID:-}" ]; then
     # Run the startup command as a child instead of eval'ing it here, so this
     # shell outlives it and can shut supervisord's programs down. A startup
     # command that uses `exec` then replaces the child, not this shell, and its
     # exit is still seen below. Without supervisor the original plain eval runs.
-    bash -c "${MODIFIED_STARTUP}"
+    #
+    # On a stop signal the child is told first, then supervisord. Without the
+    # trap the child would die on the signal and this shell would exit before
+    # the rootfs supervisord - which runs detached, so the signal never reaches
+    # it - could be stopped.
+    STARTUP_PID=""
+    trap 'kill -TERM "${STARTUP_PID}" 2>/dev/null' INT TERM
+    bash -c "${MODIFIED_STARTUP}" &
+    STARTUP_PID=$!
+    wait "${STARTUP_PID}"
     STARTUP_EXIT=$?
+    trap - INT TERM
 
-    if kill -0 "${SUPERVISORD_PID}" 2>/dev/null; then
-        echo -e "Startup command finished, stopping supervisord"
-        kill -TERM "${SUPERVISORD_PID}" 2>/dev/null
-        wait "${SUPERVISORD_PID}" 2>/dev/null
-    fi
-
+    stop_supervisors
     exit "${STARTUP_EXIT}"
 fi
 
