@@ -123,6 +123,29 @@ cd "${CONTAINER_DIR}" 2>/dev/null || true
 export HOME="${CONTAINER_DIR}"
 export PS1='\[\e[36m\][container]\[\e[0m\] \w \$ '
 
+# The panel runs the container as a uid the image cannot know at build time, and
+# the root filesystem is read-only, so there is no passwd entry for it. Bash
+# then prints "I have no name!" and warns on every startup. A passwd file on the
+# volume is added to the lookup path instead, which needs no write to /etc.
+NSS_DIR="${CONTAINER_DIR}/.supervisor/nss"
+if ! getent passwd "$(id -u)" >/dev/null 2>&1; then
+    mkdir -p "${NSS_DIR}" 2>/dev/null
+    if [ -d "${NSS_DIR}" ]; then
+        # Start from the image's passwd so the other entries keep working, then
+        # add one for the uid this container happens to run as.
+        cp -f /etc/passwd "${NSS_DIR}/passwd" 2>/dev/null
+        cp -f /etc/group "${NSS_DIR}/group" 2>/dev/null
+        if ! grep -qs "^sandbox:x:$(id -u):" "${NSS_DIR}/passwd" 2>/dev/null; then
+            echo "sandbox:x:$(id -u):$(id -g):sandbox:${CONTAINER_DIR}:/bin/bash" >> "${NSS_DIR}/passwd"
+            grep -qs "^sandbox:x:$(id -g):" "${NSS_DIR}/group" 2>/dev/null \
+                || echo "sandbox:x:$(id -g):" >> "${NSS_DIR}/group"
+        fi
+        export LD_PRELOAD="${LD_PRELOAD:+${LD_PRELOAD}:}/usr/lib/x86_64-linux-gnu/libnss_wrapper.so"
+        export NSS_WRAPPER_PASSWD="${NSS_DIR}/passwd"
+        export NSS_WRAPPER_GROUP="${NSS_DIR}/group"
+    fi
+fi
+
 if [ -n "${COMMAND}" ]; then
     exec /bin/bash -c "${COMMAND}"
 fi

@@ -29,7 +29,7 @@ RUN         apt update && apt install -y --no-install-recommends \
                 # process supervision (opt-in, see SUPERVISORD in entrypoint.sh)
                 supervisor \
                 # sshd that routes logins by username (see sandbox-sshd.sh)
-                openssh-server \
+                openssh-server libnss-wrapper \
                 # certificate and signature
                 ca-certificates gnupg2 libssl-dev \
                 # glib and gcc related packages
