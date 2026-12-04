@@ -17,6 +17,8 @@ ENV         USER=container HOME=/home/container
 RUN         apt update && apt install -y --no-install-recommends \
                 # packages for startup
                 tini \
+                # process supervision (opt-in, see SUPERVISORD in entrypoint.sh)
+                supervisor \
                 # certificate and signature
                 ca-certificates gnupg2 libssl-dev \
                 # glib and gcc related packages
@@ -58,6 +60,7 @@ WORKDIR     /home/container
 
 STOPSIGNAL  SIGINT
 
+COPY        ./supervisord.conf /etc/supervisor/supervisord.conf
 COPY        --chown=container:container ./entrypoint.sh /entrypoint.sh
 RUN         chmod +x /entrypoint.sh
 ENTRYPOINT  ["/usr/bin/tini", "-g", "--"]

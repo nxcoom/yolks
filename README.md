@@ -35,6 +35,37 @@ is tagged correctly.
 * [ubuntu](/oses/ubuntu)
   * `ghcr.io/pelican-eggs/yolks:ubuntu`
 
+#### Optional supervisord (Debian)
+
+The Debian image ships [supervisor](http://supervisord.org/) but does not run it by default, so eggs that
+never ask for it keep the usual "eval the startup command" behaviour. Set `SUPERVISORD=1` to start it
+alongside the startup command.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SUPERVISORD` | `0` | Set to `1` to start supervisord. |
+| `SUPERVISOR_DIR` | `/home/container/.supervisor` | Where the socket, logs and `conf.d` live. Keep it on the writable volume. |
+
+Programs go in `$SUPERVISOR_DIR/conf.d/*.conf`, then `supervisorctl reread && supervisorctl update`.
+`supervisorctl` works without arguments because the config is at `/etc/supervisor/supervisord.conf`.
+
+```ini
+[program:mybot]
+command=/home/container/bot/run.sh
+directory=/home/container/bot
+autostart=true
+autorestart=true
+stdout_logfile=/home/container/.supervisor/logs/mybot.log
+redirect_stderr=true
+```
+
+Notes:
+
+* The image runs as an unprivileged user, so supervisord cannot switch users — omit `user=` in program
+sections, and children run as the container's user.
+* supervisord runs in the foreground (`nodaemon=true`) so the stop signal reaches it and it can shut its
+programs down. Its own log goes to `$SUPERVISOR_DIR/supervisord.log` rather than the console.
+
 ### [Apps](/apps)
 
 * [`uptimekuma`](/apps/uptimekuma)
