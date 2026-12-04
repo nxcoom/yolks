@@ -35,36 +35,68 @@ is tagged correctly.
 * [ubuntu](/oses/ubuntu)
   * `ghcr.io/pelican-eggs/yolks:ubuntu`
 
-#### Optional supervisord (Debian)
+#### Sandbox features (Debian)
 
-The Debian image ships [supervisor](http://supervisord.org/) but does not run it by default, so eggs that
-never ask for it keep the usual "eval the startup command" behaviour. There are two independent copies,
-for the two places a process can run:
+The Debian image adds two things for panels that run it as a sandbox, where the container's root filesystem
+is read-only, the container runs as an unprivileged uid, and the console and SSH land in a proot rootfs
+under `/home/container/rootfs`. Both are off when there is no rootfs, so plain eggs are unaffected.
+
+#### SSH logins routed by username
+
+One sshd listens on the panel's main port and picks the layer from the username:
+
+| Username | Lands in |
+|---|---|
+| `root` | The sandbox rootfs, as before |
+| Any other name | The container, with its own tools |
+
+So the container's tools are reachable on the same port as the rootfs, without a second port:
+
+```bash
+ssh root@host -p PORT      # rootfs
+ssh deploy@host -p PORT    # container
+```
+
+Password and public key logins both work. The panel password is read from
+`/home/container/.sandbox/ssh/password_hash`, which is where the panel writes it — `SSH_PASSWORD_HASH` is
+empty on the panels seen so far and is only a fallback. Public keys go in `/home/container/.ssh/authorized_keys`.
+
+This image's sshd binds the port before the sandbox startup script starts the panel's own, so the panel's
+sshd finds it taken and gives up. Nothing has to be killed or configured on the panel side.
+
+The username only exists after the encrypted handshake, which is why a layer 4 proxy cannot do this —
+sshd terminates the connection and `ForceCommand` runs `sandbox-ssh-shell`, which reads the name sshd
+authenticated. A command is passed through, so `ssh root@host -- ls` still works.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SANDBOX_SSHD` | `1` | `0` turns the router off, leaving the panel's own sshd on the port. |
+| `SANDBOX_SSH_DEFAULT` | `auto` | `auto` sends `root` to the rootfs and every other name to the container. `container` or `rootfs` forces one. |
+| `SANDBOX_SSH_USERS` | none | Explicit mapping, space separated: `deploy=container bot=rootfs`. |
+
+#### supervisord
+
+[supervisor](http://supervisord.org/) is installed and run in two places, for the two places a process can
+run:
 
 | Copy | Runs in | Variable | Default |
 |---|---|---|---|
 | Container | The container itself, next to the startup command | `SUPERVISORD` | `0` |
-| Rootfs | Inside a sandbox rootfs, where the console and SSH land | `SUPERVISORD_ROOTFS` | `auto` |
+| Rootfs | Inside the sandbox rootfs, where the console and SSH land | `SUPERVISORD_ROOTFS` | `1` |
 
-`SUPERVISORD` accepts `1`, `auto` (start when `conf.d` already holds a program) or `0`.
+`SUPERVISORD` accepts `1`, `auto` (start when `conf.d` already holds a program) or `0`. It is off by
+default so eggs that never ask for it keep the usual "eval the startup command" behaviour.
 
-`SUPERVISORD_ROOTFS` accepts `1`, `auto` or `0`. `auto` starts it when a rootfs exists and either
-`rootfs-conf.d` holds a program or supervisor is already installed in the rootfs. A rootfs that nobody has
-set up is left alone, so eggs without a rootfs are unaffected.
-
-Both `auto` modes exist for panels that only allow a template's own variables to be set, where the variable
-cannot be added at all: putting a program file in place turns supervision on.
+`SUPERVISORD_ROOTFS` accepts `1` or `0`. It is on by default because the install is offline and takes a few
+seconds, and having `supervisorctl` in the console is the point of it.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `SUPERVISOR_DIR` | `/home/container/.supervisor` | Where the socket, logs and `conf.d` live. Keep it on the writable volume. |
 
-Programs go in `$SUPERVISOR_DIR/conf.d/*.conf` (container copy) or `$SUPERVISOR_DIR/rootfs-conf.d/*.conf`
-(rootfs copy), then `supervisorctl reread && supervisorctl update`.
-
 `supervisorctl` reaches the copy in the same place you are: from the console or SSH, which land in the
 rootfs, it talks to the rootfs copy with no arguments. The container copy is only reachable from the
-container itself.
+container itself, and its programs go in `$SUPERVISOR_DIR/conf.d/*.conf`.
 
 ```ini
 [program:mybot]
@@ -72,20 +104,35 @@ command=/home/container/bot/run.sh
 directory=/home/container/bot
 autostart=true
 autorestart=true
-stdout_logfile=/home/container/.supervisor/logs/mybot.log
+stdout_logfile=/var/log/supervisor/mybot.log
 redirect_stderr=true
+```
+
+Reload after adding a program:
+
+```bash
+supervisorctl reread && supervisorctl update
+supervisorctl status
+```
+
+Programs can also be kept on the volume in `$SUPERVISOR_DIR/rootfs-conf.d/*.conf`, which survives a rootfs
+reinstall. Copy them in and reload with:
+
+```bash
+/opt/rootfs-supervisor/start.sh sync
 ```
 
 Notes:
 
-* supervisor is installed into a sandbox rootfs from packages baked into this image, so no network is
-  needed. The rootfs is Debian 12 and this image is Debian 13, so those packages are fetched from bookworm
-  at build time.
+* supervisor is installed into the rootfs from packages baked into this image, so no network is needed. The
+  rootfs is Debian 12 and this image is Debian 13, so those packages are fetched from bookworm at build time.
 * The container runs as an unprivileged user, so the container copy cannot switch users — omit `user=` in
   its program sections. The rootfs copy runs as root inside the rootfs.
-* The container copy runs in the foreground (`nodaemon=true`) so the stop signal reaches it. The rootfs
-  copy is detached from the console's proot, which would otherwise never return, and is stopped through
+* The container copy runs in the foreground (`nodaemon=true`) so the stop signal reaches it. The rootfs copy
+  is detached from the console's proot, which would otherwise never return, and is stopped through
   `supervisorctl shutdown`.
+* The panel picks the uid the container runs as, so the image has no passwd entry for it. `libnss_wrapper`
+  is pointed at a copy on the volume so the prompt shows a name instead of `I have no name!`.
 
 ### [Apps](/apps)
 
