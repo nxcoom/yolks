@@ -100,20 +100,18 @@ stop_supervisors() {
 }
 
 if [ -n "${SUPERVISORD_PID:-}" ] || [ -n "${ROOTFS_SUPERVISOR_PID:-}" ]; then
-    # Run the startup command as a child instead of eval'ing it here, so this
-    # shell outlives it and can shut supervisord's programs down. A startup
-    # command that uses `exec` then replaces the child, not this shell, and its
-    # exit is still seen below. Without supervisor the original plain eval runs.
+    # Run the startup command in the foreground, not backgrounded: bash gives a
+    # background job /dev/null as stdin, and a sandbox's startup command execs an
+    # interactive shell that reads the console from stdin, so it would see EOF
+    # and exit at once. Foreground keeps the console attached.
     #
-    # On a stop signal the child is told first, then supervisord. Without the
-    # trap the child would die on the signal and this shell would exit before
-    # the rootfs supervisord - which runs detached, so the signal never reaches
-    # it - could be stopped.
-    STARTUP_PID=""
-    trap 'kill -TERM "${STARTUP_PID}" 2>/dev/null' INT TERM
-    bash -c "${MODIFIED_STARTUP}" &
-    STARTUP_PID=$!
-    wait "${STARTUP_PID}"
+    # The trap stops the supervisors on a stop signal. bash runs it once the
+    # foreground command returns, and tini -g signals the whole group, so the
+    # command dies first and this shell is still around to clean up. The rootfs
+    # supervisord runs detached and never sees that signal, which is why the
+    # cleanup cannot be left to tini alone.
+    trap 'stop_supervisors; exit 130' INT TERM
+    bash -c "${MODIFIED_STARTUP}"
     STARTUP_EXIT=$?
     trap - INT TERM
 
